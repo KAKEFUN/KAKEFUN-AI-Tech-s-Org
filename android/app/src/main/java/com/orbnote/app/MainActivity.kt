@@ -31,7 +31,6 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.webkit.WebViewAssetLoader
 import org.json.JSONObject
-import java.io.ByteArrayInputStream
 import java.net.URLConnection
 import java.util.Locale
 
@@ -80,7 +79,7 @@ class MainActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView, url: String?) {
                 super.onPageFinished(view, url)
                 if (intent?.getBooleanExtra(EXTRA_TRIGGER_VOICE, false) == true) {
-                    intent.removeExtra(EXTRA_TRIGGER_VOICE)
+                    intent?.removeExtra(EXTRA_TRIGGER_VOICE)
                     dispatchJs("window.__onNativeOrbTrigger && window.__onNativeOrbTrigger();")
                 }
             }
