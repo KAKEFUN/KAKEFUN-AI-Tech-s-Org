@@ -2,8 +2,10 @@ package com.orbnote.app
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.app.AlarmManager
 import android.app.PendingIntent
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -32,20 +34,55 @@ import androidx.core.content.ContextCompat
 import androidx.webkit.WebViewAssetLoader
 import org.json.JSONObject
 import java.net.URLConnection
-import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
+    private lateinit var offlineAsrEngine: OfflineChineseAsrEngine
     private var speechRecognizer: SpeechRecognizer? = null
+    private var pendingSpeechAfterPermission = false
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { /* Permissions checked lazily when features are invoked */ }
+    ) { grants ->
+        if (pendingSpeechAfterPermission) {
+            pendingSpeechAfterPermission = false
+            if (grants[Manifest.permission.RECORD_AUDIO] == true) {
+                startOnDeviceSpeechRecognizer(retryWithDefaultLocale = false)
+            } else {
+                val msg = JSONObject.quote("请授予麦克风权限后再使用语音功能，或直接输入文字")
+                dispatchJs("window.__onNativeSpeechError && window.__onNativeSpeechError($msg);")
+            }
+        }
+    }
+
+    private val speechIntentLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val text = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+                .orEmpty()
+            if (text.isNotEmpty()) {
+                val quoted = JSONObject.quote(text)
+                dispatchJs("window.__onNativeSpeechResult && window.__onNativeSpeechResult($quoted);")
+            } else {
+                val msg = JSONObject.quote("未识别到清晰语音，请重试或点击输入框使用输入法语音")
+                dispatchJs("window.__onNativeSpeechError && window.__onNativeSpeechError($msg);")
+            }
+        } else {
+            dispatchJs("window.__onNativeSpeechCancelled && window.__onNativeSpeechCancelled();")
+        }
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        offlineAsrEngine = OfflineChineseAsrEngine(applicationContext)
+        offlineAsrEngine.warmUpAsync()
 
         requestRuntimePermissionsIfNeeded()
 
@@ -123,6 +160,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        offlineAsrEngine.release()
         speechRecognizer?.destroy()
         speechRecognizer = null
         super.onDestroy()
@@ -172,21 +210,87 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun startOnDeviceSpeechRecognizer(): Boolean {
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            dispatchJs("window.__onNativeSpeechError && window.__onNativeSpeechError('系统未安装语音识别服务，请直接输入文字');")
-            return false
+    private fun launchSystemSpeechDialog(fallbackErrorMessage: String) {
+        runOnUiThread {
+            try {
+                val dialogIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN")
+                    putExtra(RecognizerIntent.EXTRA_PROMPT, "请说出闹钟、日程或便签内容")
+                }
+                speechIntentLauncher.launch(dialogIntent)
+            } catch (_: ActivityNotFoundException) {
+                val quoted = JSONObject.quote(fallbackErrorMessage)
+                dispatchJs("window.__onNativeSpeechError && window.__onNativeSpeechError($quoted);")
+            } catch (_: Exception) {
+                val quoted = JSONObject.quote(fallbackErrorMessage)
+                dispatchJs("window.__onNativeSpeechError && window.__onNativeSpeechError($quoted);")
+            }
         }
+    }
+
+    private fun mapSpeechErrorToChinese(error: Int): String {
+        return when (error) {
+            SpeechRecognizer.ERROR_AUDIO -> "麦克风音频采集异常，请检查是否被其他应用占用"
+            SpeechRecognizer.ERROR_NETWORK,
+            SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "系统语音引擎需要联网，请检查网络或点击输入框使用输入法键盘语音"
+            SpeechRecognizer.ERROR_NO_MATCH -> "未听清语音内容，请靠近麦克风重试"
+            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "未检测到说话声音，请点击重试"
+            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "缺少麦克风权限，请在系统设置中允许录音"
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "系统语音服务正忙，请稍后再试"
+            SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
+            SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> "当前手机系统语音服务不支持中文离线包，请点击输入框使用输入法键盘麦克风语音输入"
+            else -> "系统语音服务暂不可用（代码 $error），请点击下方输入框使用键盘语音或直接输入文字"
+        }
+    }
+
+    private fun startOnDeviceSpeechRecognizer(retryWithDefaultLocale: Boolean = false): Boolean {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
             != PackageManager.PERMISSION_GRANTED
         ) {
-            requestRuntimePermissionsIfNeeded()
-            dispatchJs("window.__onNativeSpeechError && window.__onNativeSpeechError('请先授予麦克风权限');")
-            return false
+            pendingSpeechAfterPermission = true
+            runOnUiThread {
+                permissionLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
+            }
+            return true
+        }
+
+        // Stage 0 (Primary): Built-in 100% Offline Chinese Sherpa-ONNX Engine (zero Google/ROM dependency)
+        if (!retryWithDefaultLocale && offlineAsrEngine.hasBundledModel()) {
+            offlineAsrEngine.startListening(
+                onPartial = { partial ->
+                    val quoted = JSONObject.quote(partial)
+                    dispatchJs("window.__onNativeSpeechPartial && window.__onNativeSpeechPartial($quoted);")
+                },
+                onRms = { level ->
+                    dispatchJs("window.__onNativeSpeechRms && window.__onNativeSpeechRms($level);")
+                },
+                onFinal = { text ->
+                    val quoted = JSONObject.quote(text)
+                    dispatchJs("window.__onNativeSpeechResult && window.__onNativeSpeechResult($quoted);")
+                },
+                onError = { errMsg ->
+                    val quoted = JSONObject.quote(errMsg)
+                    dispatchJs("window.__onNativeSpeechError && window.__onNativeSpeechError($quoted);")
+                },
+            )
+            return true
+        }
+
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            launchSystemSpeechDialog("当前手机未内置系统语音服务，请点击下方输入框并使用输入法键盘麦克风语音输入")
+            return true
         }
 
         runOnUiThread {
-            speechRecognizer?.destroy()
+            try {
+                speechRecognizer?.destroy()
+            } catch (_: Exception) {
+                // ignore
+            }
+            var lastPartialText = ""
+            var resultDelivered = false
+
             speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
                 setRecognitionListener(object : RecognitionListener {
                     override fun onReadyForSpeech(params: Bundle?) {}
@@ -196,15 +300,59 @@ class MainActivity : AppCompatActivity() {
                     override fun onEndOfSpeech() {}
 
                     override fun onError(error: Int) {
-                        val msg = JSONObject.quote("语音识别暂未捕获到内容（代码 $error），请重试或直接输入文字")
+                        if (resultDelivered) return
+
+                        // Preserve partial text if user already spoke before silence timeout
+                        if (lastPartialText.isNotEmpty() && (
+                                error == SpeechRecognizer.ERROR_NO_MATCH ||
+                                error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
+                                error == SpeechRecognizer.ERROR_CLIENT
+                            )
+                        ) {
+                            resultDelivered = true
+                            val quoted = JSONObject.quote(lastPartialText)
+                            dispatchJs("window.__onNativeSpeechResult && window.__onNativeSpeechResult($quoted);")
+                            return
+                        }
+
+                        // Stage 2: Retry once using the phone's default system locale without explicit EXTRA_LANGUAGE
+                        val isLocaleOrEngineMismatch =
+                            error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
+                            error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ||
+                            error == SpeechRecognizer.ERROR_CLIENT ||
+                            error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
+
+                        if (!retryWithDefaultLocale && isLocaleOrEngineMismatch) {
+                            startOnDeviceSpeechRecognizer(retryWithDefaultLocale = true)
+                            return
+                        }
+
+                        // Stage 3: Fall back to Android's system voice dialog (works on Xiaomi/OPPO/vivo/Honor/Huawei/Google)
+                        val shouldTrySystemDialog =
+                            error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
+                            error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ||
+                            error == SpeechRecognizer.ERROR_CANNOT_CHECK_SUPPORT ||
+                            error == SpeechRecognizer.ERROR_CLIENT ||
+                            error == SpeechRecognizer.ERROR_SERVER
+
+                        if (shouldTrySystemDialog) {
+                            launchSystemSpeechDialog(mapSpeechErrorToChinese(error))
+                            return
+                        }
+
+                        val msg = JSONObject.quote(mapSpeechErrorToChinese(error))
                         dispatchJs("window.__onNativeSpeechError && window.__onNativeSpeechError($msg);")
                     }
 
                     override fun onResults(results: Bundle?) {
+                        if (resultDelivered) return
+                        resultDelivered = true
                         val text = results
                             ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                             ?.firstOrNull()
+                            ?.trim()
                             .orEmpty()
+                            .ifEmpty { lastPartialText }
                         val quoted = JSONObject.quote(text)
                         dispatchJs("window.__onNativeSpeechResult && window.__onNativeSpeechResult($quoted);")
                     }
@@ -213,8 +361,10 @@ class MainActivity : AppCompatActivity() {
                         val partial = partialResults
                             ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                             ?.firstOrNull()
+                            ?.trim()
                             .orEmpty()
                         if (partial.isNotEmpty()) {
+                            lastPartialText = partial
                             val quoted = JSONObject.quote(partial)
                             dispatchJs("window.__onNativeSpeechPartial && window.__onNativeSpeechPartial($quoted);")
                         }
@@ -225,9 +375,13 @@ class MainActivity : AppCompatActivity() {
 
                 val recognizerIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.CHINA.toLanguageTag())
+                    putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                    putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+                    if (!retryWithDefaultLocale) {
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN")
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "zh-CN")
+                    }
                 }
                 startListening(recognizerIntent)
             }
@@ -240,7 +394,7 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApk(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.0.0"
+        fun getAppVersion(): String = "1.1.0"
 
         @JavascriptInterface
         fun scheduleExactAlarm(
@@ -323,14 +477,28 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun hasOfflineAsrModel(): Boolean {
+            return offlineAsrEngine.hasBundledModel()
+        }
+
+        @JavascriptInterface
         fun startNativeSpeech(): Boolean {
             return startOnDeviceSpeechRecognizer()
         }
 
         @JavascriptInterface
         fun stopNativeSpeech() {
+            offlineAsrEngine.stopListening()
             runOnUiThread {
                 speechRecognizer?.stopListening()
+            }
+        }
+
+        @JavascriptInterface
+        fun cancelNativeSpeech() {
+            offlineAsrEngine.cancelListening()
+            runOnUiThread {
+                speechRecognizer?.cancel()
             }
         }
 

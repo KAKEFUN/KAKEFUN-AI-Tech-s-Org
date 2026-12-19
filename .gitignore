@@ -6,3 +6,5 @@ coverage/
 *.log
 .env*
 !.env.example
+android/app/libs/*.aar
+android/app/src/main/assets/asr-zh/

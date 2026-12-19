@@ -35,6 +35,11 @@ jobs:
           yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
           "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
 
+      - name: Download built-in offline Chinese ASR engine & model
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/fetch-offline-asr.sh
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:

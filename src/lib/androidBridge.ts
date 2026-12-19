@@ -14,8 +14,10 @@ export interface OrbNativeBridgeAPI {
   requestOverlayPermission: () => void;
   startFloatingOrbService: () => boolean;
   stopFloatingOrbService: () => void;
+  hasOfflineAsrModel?: () => boolean;
   startNativeSpeech: () => boolean;
   stopNativeSpeech: () => void;
+  cancelNativeSpeech?: () => void;
   vibratePattern: (durationMs: number) => void;
   getAppVersion: () => string;
 }
@@ -24,8 +26,10 @@ declare global {
   interface Window {
     OrbNativeBridge?: OrbNativeBridgeAPI;
     __onNativeSpeechPartial?: (text: string) => void;
+    __onNativeSpeechRms?: (level: number) => void;
     __onNativeSpeechResult?: (text: string) => void;
     __onNativeSpeechError?: (reason: string) => void;
+    __onNativeSpeechCancelled?: () => void;
     __onNativeOrbTrigger?: () => void;
   }
 }
@@ -111,6 +115,14 @@ export function toggleAndroidFloatingOrb(enable: boolean): boolean {
   }
 }
 
+export function hasBuiltInOfflineAsr(): boolean {
+  try {
+    return Boolean(window.OrbNativeBridge?.hasOfflineAsrModel?.());
+  } catch {
+    return false;
+  }
+}
+
 export function startAndroidNativeSpeech(): boolean {
   try {
     return Boolean(window.OrbNativeBridge?.startNativeSpeech());
@@ -122,6 +134,18 @@ export function startAndroidNativeSpeech(): boolean {
 export function stopAndroidNativeSpeech(): void {
   try {
     window.OrbNativeBridge?.stopNativeSpeech();
+  } catch {
+    // ignore
+  }
+}
+
+export function cancelAndroidNativeSpeech(): void {
+  try {
+    if (window.OrbNativeBridge?.cancelNativeSpeech) {
+      window.OrbNativeBridge.cancelNativeSpeech();
+    } else {
+      window.OrbNativeBridge?.stopNativeSpeech();
+    }
   } catch {
     // ignore
   }

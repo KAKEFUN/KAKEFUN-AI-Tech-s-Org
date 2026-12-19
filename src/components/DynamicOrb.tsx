@@ -4,6 +4,8 @@ import { AppTab, formatLocalDate, formatLocalTime, ParsedVoiceResponse } from '.
 import { playOrbCue, triggerHaptic } from '../lib/audio';
 import { parseVoiceOnDevice } from '../lib/localVoiceParser';
 import {
+  cancelAndroidNativeSpeech,
+  hasBuiltInOfflineAsr,
   isRunningInsideAndroidApk,
   startAndroidNativeSpeech,
   stopAndroidNativeSpeech,
@@ -88,6 +90,7 @@ export const DynamicOrb: React.FC<DynamicOrbProps> = ({
   onNavigateTab,
 }) => {
   const isNativeApk = isRunningInsideAndroidApk();
+  const hasOfflineAsr = hasBuiltInOfflineAsr();
   const preferLocalEngine = onDeviceOnly || isNativeApk || !isOnline;
 
   const getSafeBounds = useCallback(() => {
@@ -156,6 +159,8 @@ export const DynamicOrb: React.FC<DynamicOrbProps> = ({
   const liveCaptionRef = useRef<string>('');
   const pushedHistoryRef = useRef(false);
   const usingNativeSpeechRef = useRef(false);
+  const nativeStopTimerRef = useRef<number | null>(null);
+  const manualInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     const syncViewport = () => {
@@ -183,12 +188,16 @@ export const DynamicOrb: React.FC<DynamicOrbProps> = ({
 
   const cleanupAudioHardware = useCallback(() => {
     if (usingNativeSpeechRef.current) {
-      stopAndroidNativeSpeech();
+      cancelAndroidNativeSpeech();
       usingNativeSpeechRef.current = false;
     }
     if (rafRef.current !== null) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
+    }
+    if (nativeStopTimerRef.current !== null) {
+      window.clearTimeout(nativeStopTimerRef.current);
+      nativeStopTimerRef.current = null;
     }
     if (timerRef.current !== null) {
       window.clearInterval(timerRef.current);
@@ -285,13 +294,31 @@ export const DynamicOrb: React.FC<DynamicOrbProps> = ({
       liveCaptionRef.current = text;
       setLiveCaption(text);
     };
+    window.__onNativeSpeechRms = (level: number) => {
+      const clamped = Math.max(0.14, Math.min(1, Number(level) || 0.16));
+      setAudioBars([
+        Math.max(0.14, clamped * 0.65),
+        Math.max(0.16, clamped * 0.88),
+        Math.min(1, clamped * 1.05),
+        Math.min(1, clamped * 0.95),
+        Math.min(1, clamped * 1.08),
+        Math.max(0.16, clamped * 0.85),
+        Math.max(0.14, clamped * 0.72),
+        Math.max(0.14, clamped * 0.55),
+      ]);
+    };
     window.__onNativeSpeechResult = (text: string) => {
       usingNativeSpeechRef.current = false;
       setIsRecording(false);
+      if (nativeStopTimerRef.current !== null) {
+        window.clearTimeout(nativeStopTimerRef.current);
+        nativeStopTimerRef.current = null;
+      }
       if (timerRef.current !== null) {
         window.clearInterval(timerRef.current);
         timerRef.current = null;
       }
+      setAudioBars([0.2, 0.35, 0.25, 0.4, 0.3, 0.22, 0.32, 0.2]);
       const clean = text.trim();
       if (clean) {
         liveCaptionRef.current = clean;
@@ -304,19 +331,42 @@ export const DynamicOrb: React.FC<DynamicOrbProps> = ({
     window.__onNativeSpeechError = (reason: string) => {
       usingNativeSpeechRef.current = false;
       setIsRecording(false);
+      if (nativeStopTimerRef.current !== null) {
+        window.clearTimeout(nativeStopTimerRef.current);
+        nativeStopTimerRef.current = null;
+      }
       if (timerRef.current !== null) {
         window.clearInterval(timerRef.current);
         timerRef.current = null;
       }
+      setAudioBars([0.2, 0.35, 0.25, 0.4, 0.3, 0.22, 0.32, 0.2]);
       setErrorMsg(reason || '安卓本机语音识别未启动，您可以直接输入文字指令。');
+      if (reason && reason.includes('输入法')) {
+        window.setTimeout(() => manualInputRef.current?.focus(), 120);
+      }
+    };
+    window.__onNativeSpeechCancelled = () => {
+      usingNativeSpeechRef.current = false;
+      setIsRecording(false);
+      if (nativeStopTimerRef.current !== null) {
+        window.clearTimeout(nativeStopTimerRef.current);
+        nativeStopTimerRef.current = null;
+      }
+      if (timerRef.current !== null) {
+        window.clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
+      setAudioBars([0.2, 0.35, 0.25, 0.4, 0.3, 0.22, 0.32, 0.2]);
     };
     window.__onNativeOrbTrigger = () => {
       setPanelOpen(true);
     };
     return () => {
       delete window.__onNativeSpeechPartial;
+      delete window.__onNativeSpeechRms;
       delete window.__onNativeSpeechResult;
       delete window.__onNativeSpeechError;
+      delete window.__onNativeSpeechCancelled;
       delete window.__onNativeOrbTrigger;
     };
   }, [processUtterance]);
@@ -356,15 +406,14 @@ export const DynamicOrb: React.FC<DynamicOrbProps> = ({
     liveCaptionRef.current = '';
     setRecordSeconds(0);
 
-    // 1. If running inside our native Android APK, invoke Android's built-in SpeechRecognizer directly!
+    // 1. If running inside our native Android APK, invoke built-in Offline Chinese ASR (Sherpa-ONNX) directly!
     if (isNativeApk && startAndroidNativeSpeech()) {
       usingNativeSpeechRef.current = true;
       setIsRecording(true);
       playOrbCue('start');
       timerRef.current = window.setInterval(() => {
         setRecordSeconds((s) => s + 1);
-        setAudioBars((prev) => prev.map(() => 0.25 + Math.random() * 0.65));
-      }, 280);
+      }, 1000);
       return;
     }
 
@@ -534,8 +583,12 @@ export const DynamicOrb: React.FC<DynamicOrbProps> = ({
         window.clearInterval(timerRef.current);
         timerRef.current = null;
       }
-      if (liveCaptionRef.current) {
-        void processUtterance({ text: liveCaptionRef.current });
+      const pendingPartial = liveCaptionRef.current.trim();
+      if (pendingPartial) {
+        nativeStopTimerRef.current = window.setTimeout(() => {
+          nativeStopTimerRef.current = null;
+          void processUtterance({ text: pendingPartial });
+        }, 700);
       }
       return;
     }
@@ -695,7 +748,12 @@ export const DynamicOrb: React.FC<DynamicOrbProps> = ({
                 {isRecording ? '正在聆听语音指令' : isProcessing ? '正在智能规划...' : '灵动球语音助手'}
               </h3>
               <p className="text-xs mt-0.5 flex items-center gap-1.5" style={{ color: 'var(--text-muted)' }}>
-                {preferLocalEngine ? (
+                {hasOfflineAsr ? (
+                  <>
+                    <Cpu className="w-3 h-3 shrink-0" />
+                    <span>内置中文离线语音包 · 断网可用</span>
+                  </>
+                ) : preferLocalEngine ? (
                   <>
                     <Cpu className="w-3 h-3 shrink-0" />
                     <span>手机端本地引擎 · 零服务器秒级规划</span>
@@ -864,6 +922,7 @@ export const DynamicOrb: React.FC<DynamicOrbProps> = ({
 
           <form onSubmit={handleTextSubmit} className="flex items-center gap-2 mb-3">
             <input
+              ref={manualInputRef}
               type="text"
               value={manualText}
               onChange={(e) => setManualText(e.target.value)}
@@ -916,11 +975,15 @@ export const DynamicOrb: React.FC<DynamicOrbProps> = ({
       )}
 
       <div
-        className="fixed z-50 android-no-callout"
+        className={`fixed z-40 android-no-callout ${
+          panelOpen && viewportMetrics.vw < 640 ? 'opacity-0 pointer-events-none scale-75' : 'opacity-100 scale-100'
+        }`}
         style={{
           left: orbPos.x,
           top: orbPos.y,
-          transition: isDraggingOrb ? 'none' : 'left 220ms cubic-bezier(0.16, 1, 0.3, 1), top 220ms cubic-bezier(0.16, 1, 0.3, 1)',
+          transition: isDraggingOrb
+            ? 'none'
+            : 'left 220ms cubic-bezier(0.16, 1, 0.3, 1), top 220ms cubic-bezier(0.16, 1, 0.3, 1), opacity 180ms ease, transform 180ms ease',
         }}
       >
         {isRecording && (

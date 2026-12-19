@@ -239,12 +239,13 @@ export const DesktopCanvas: React.FC<DesktopCanvasProps> = ({
             className="px-5 py-3.5 flex items-center justify-between gap-4"
             style={{ borderBottom: '1px solid var(--border-subtle)' }}
           >
-            <div className="flex items-baseline gap-3 min-w-0">
-              <h2 className="text-base font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
+            <div className="flex items-baseline gap-2.5 min-w-0">
+              <h2 className="text-base font-semibold whitespace-nowrap shrink-0" style={{ color: 'var(--text-primary)' }}>
                 桌面便签墙
               </h2>
-              <span className="text-xs whitespace-nowrap shrink-0" style={{ color: 'var(--text-muted)' }}>
-                {stickyNotes.length} 张桌面便签 · 桌面端可自由拖拽摆放
+              <span className="text-xs truncate" style={{ color: 'var(--text-muted)' }}>
+                {stickyNotes.length} 张便签
+                <span className="hidden sm:inline"> · 桌面端可自由拖拽摆放</span>
               </span>
             </div>
             <button
