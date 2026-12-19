@@ -1,0 +1,290 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Default-deny global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global hardened primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function userExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    // Validation Blueprints matching firebase-blueprint.json verbatim
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'themeId', 'defaultLeadMinutes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'themeId', 'defaultLeadMinutes', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && isValidId(data.uid)
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 120))
+        && data.themeId is string
+        && data.themeId in ['frost', 'midnight', 'bamboo', 'amber', 'sakura']
+        && data.defaultLeadMinutes is number
+        && data.defaultLeadMinutes >= 0
+        && data.defaultLeadMinutes <= 180
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVoiceAlarm(data) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'targetDate', 'targetTime', 'leadMinutes',
+          'enabled', 'sourceTranscript', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'targetDate', 'targetTime', 'leadMinutes',
+          'enabled', 'sourceTranscript', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 160
+        && data.targetDate is string
+        && data.targetDate.size() == 10
+        && data.targetDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.targetTime is string
+        && data.targetTime.size() == 5
+        && data.targetTime.matches('^[0-9]{2}:[0-9]{2}$')
+        && data.leadMinutes is number
+        && data.leadMinutes >= 0
+        && data.leadMinutes <= 180
+        && data.enabled is bool
+        && data.sourceTranscript is string
+        && data.sourceTranscript.size() <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidScheduleEvent(data) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'date', 'startTime', 'endTime', 'category',
+          'location', 'reminderMinutes', 'notes', 'completed', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'date', 'startTime', 'endTime', 'category',
+          'location', 'reminderMinutes', 'notes', 'completed', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 160
+        && data.date is string
+        && data.date.size() == 10
+        && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.startTime is string
+        && data.startTime.size() == 5
+        && data.startTime.matches('^[0-9]{2}:[0-9]{2}$')
+        && data.endTime is string
+        && data.endTime.size() == 5
+        && data.endTime.matches('^[0-9]{2}:[0-9]{2}$')
+        && data.category is string
+        && data.category in ['meeting', 'appointment', 'personal', 'focus']
+        && data.location is string
+        && data.location.size() <= 160
+        && data.reminderMinutes is number
+        && data.reminderMinutes >= 0
+        && data.reminderMinutes <= 180
+        && data.notes is string
+        && data.notes.size() <= 600
+        && data.completed is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSmartNote(data) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'content', 'mode', 'colorTone',
+          'posX', 'posY', 'pinned', 'completed', 'checklist', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'content', 'mode', 'colorTone',
+          'posX', 'posY', 'pinned', 'completed', 'checklist', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && data.content is string
+        && data.content.size() <= 2000
+        && data.mode is string
+        && data.mode in ['sticky', 'entry']
+        && data.colorTone is string
+        && data.colorTone in ['sun', 'mint', 'sky', 'rose', 'sand']
+        && data.posX is number
+        && data.posX >= 0
+        && data.posX <= 5000
+        && data.posY is number
+        && data.posY >= 0
+        && data.posY <= 5000
+        && data.pinned is bool
+        && data.completed is bool
+        && data.checklist is list
+        && data.checklist.size() <= 15
+        && (data.checklist.size() == 0 || (data.checklist[0] is string && data.checklist[0].size() <= 200))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Owner-private user root profile & settings
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update theme or default lead time preferences
+          incoming().diff(existing()).affectedKeys().hasOnly(['themeId', 'defaultLeadMinutes', 'displayName', 'updatedAt'])
+        );
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Voice Alarms subcollection
+      match /alarms/{alarmId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(alarmId)
+          && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && isValidId(userId)
+          && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(alarmId)
+          && isValidVoiceAlarm(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userExists(userId);
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(alarmId)
+          && isValidVoiceAlarm(incoming())
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && userExists(userId)
+          && (
+            // Action: Toggle enabled state
+            incoming().diff(existing()).affectedKeys().hasOnly(['enabled', 'updatedAt']) ||
+            // Action: Adjust lead time
+            incoming().diff(existing()).affectedKeys().hasOnly(['leadMinutes', 'updatedAt']) ||
+            // Action: Edit alarm details
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'targetDate', 'targetTime', 'leadMinutes', 'enabled', 'updatedAt'])
+          );
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(alarmId)
+          && existing().ownerId == request.auth.uid;
+      }
+
+      // Calendar Schedule Events subcollection
+      match /schedules/{scheduleId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(scheduleId)
+          && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && isValidId(userId)
+          && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(scheduleId)
+          && isValidScheduleEvent(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userExists(userId);
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(scheduleId)
+          && isValidScheduleEvent(incoming())
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && userExists(userId)
+          && (
+            // Action: Toggle completion
+            incoming().diff(existing()).affectedKeys().hasOnly(['completed', 'updatedAt']) ||
+            // Action: Edit schedule details
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'date', 'startTime', 'endTime', 'category',
+              'location', 'reminderMinutes', 'notes', 'completed', 'updatedAt'
+            ])
+          );
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(scheduleId)
+          && existing().ownerId == request.auth.uid;
+      }
+
+      // Smart Notes (Desktop Sticky Notes + List Entries) subcollection
+      match /notes/{noteId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(noteId)
+          && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && isValidId(userId)
+          && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(noteId)
+          && isValidSmartNote(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userExists(userId);
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(noteId)
+          && isValidSmartNote(incoming())
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && userExists(userId)
+          && (
+            // Action: Move sticky note on desktop canvas
+            incoming().diff(existing()).affectedKeys().hasOnly(['posX', 'posY', 'updatedAt']) ||
+            // Action: Switch between sticky note and entry list or toggle pin/completion
+            incoming().diff(existing()).affectedKeys().hasOnly(['mode', 'pinned', 'completed', 'updatedAt']) ||
+            // Action: Edit note content, color tone, or checklist
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'content', 'mode', 'colorTone', 'posX', 'posY',
+              'pinned', 'completed', 'checklist', 'updatedAt'
+            ])
+          );
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(noteId)
+          && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}

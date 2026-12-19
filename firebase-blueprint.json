@@ -1,0 +1,230 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private authenticated user root profile and preference settings.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "themeId": {
+          "type": "string",
+          "enum": ["frost", "midnight", "bamboo", "amber", "sakura"]
+        },
+        "defaultLeadMinutes": {
+          "type": "number",
+          "description": "Default alarm lead time in minutes (0-180)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "themeId", "defaultLeadMinutes", "createdAt", "updatedAt"]
+    },
+    "VoiceAlarm": {
+      "title": "VoiceAlarm",
+      "description": "An auto-planned or manual alarm with adjustable advance lead time.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "targetDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "targetTime": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[0-9]{2}:[0-9]{2}$"
+        },
+        "leadMinutes": {
+          "type": "number",
+          "description": "Advance reminder lead time in minutes (0-180)."
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "sourceTranscript": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "title", "targetDate", "targetTime", "leadMinutes", "enabled", "sourceTranscript", "createdAt", "updatedAt"]
+    },
+    "ScheduleEvent": {
+      "title": "ScheduleEvent",
+      "description": "A planned calendar event created by voice or manual input.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "startTime": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[0-9]{2}:[0-9]{2}$"
+        },
+        "endTime": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[0-9]{2}:[0-9]{2}$"
+        },
+        "category": {
+          "type": "string",
+          "enum": ["meeting", "appointment", "personal", "focus"]
+        },
+        "location": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160
+        },
+        "reminderMinutes": {
+          "type": "number",
+          "description": "Advance reminder in minutes (0-180)."
+        },
+        "notes": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 600
+        },
+        "completed": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "title", "date", "startTime", "endTime", "category", "location", "reminderMinutes", "notes", "completed", "createdAt", "updatedAt"]
+    },
+    "SmartNote": {
+      "title": "SmartNote",
+      "description": "A voice-captured or typed note that can be pinned on the desktop canvas as a sticky note or organized as structured list entries.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "content": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 2000
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["sticky", "entry"]
+        },
+        "colorTone": {
+          "type": "string",
+          "enum": ["sun", "mint", "sky", "rose", "sand"]
+        },
+        "posX": {
+          "type": "number"
+        },
+        "posY": {
+          "type": "number"
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "completed": {
+          "type": "boolean"
+        },
+        "checklist": {
+          "type": "array",
+          "description": "Bounded checklist items up to 15 strings."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "title", "content", "mode", "colorTone", "posX", "posY", "pinned", "completed", "checklist", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-private user root profile and app preferences."
+    },
+    "/users/{userId}/alarms/{alarmId}": {
+      "schema": { "$ref": "#/entities/VoiceAlarm" },
+      "description": "User's voice-planned and manual alarms with adjustable lead times."
+    },
+    "/users/{userId}/schedules/{scheduleId}": {
+      "schema": { "$ref": "#/entities/ScheduleEvent" },
+      "description": "User's auto-planned and manual calendar schedule events."
+    },
+    "/users/{userId}/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/SmartNote" },
+      "description": "User's desktop sticky notes and structured list entries."
+    }
+  }
+}

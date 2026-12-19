@@ -1,0 +1,128 @@
+import { computeAlarmTrigger, VoiceAlarm } from '../types';
+
+export interface OrbNativeBridgeAPI {
+  isNativeApk: () => boolean;
+  scheduleExactAlarm: (
+    id: string,
+    title: string,
+    triggerAtMillis: number,
+    targetTimeLabel: string,
+    leadMinutes: number,
+  ) => boolean;
+  cancelExactAlarm: (id: string) => void;
+  hasOverlayPermission: () => boolean;
+  requestOverlayPermission: () => void;
+  startFloatingOrbService: () => boolean;
+  stopFloatingOrbService: () => void;
+  startNativeSpeech: () => boolean;
+  stopNativeSpeech: () => void;
+  vibratePattern: (durationMs: number) => void;
+  getAppVersion: () => string;
+}
+
+declare global {
+  interface Window {
+    OrbNativeBridge?: OrbNativeBridgeAPI;
+    __onNativeSpeechPartial?: (text: string) => void;
+    __onNativeSpeechResult?: (text: string) => void;
+    __onNativeSpeechError?: (reason: string) => void;
+    __onNativeOrbTrigger?: () => void;
+  }
+}
+
+export function isRunningInsideAndroidApk(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (window.OrbNativeBridge && typeof window.OrbNativeBridge.isNativeApk === 'function') {
+      return Boolean(window.OrbNativeBridge.isNativeApk());
+    }
+  } catch {
+    // ignore
+  }
+  return window.location.hostname === 'appassets.androidplatform.net';
+}
+
+export function syncAlarmToAndroidSystem(alarm: VoiceAlarm): boolean {
+  const bridge = typeof window !== 'undefined' ? window.OrbNativeBridge : undefined;
+  if (!bridge) return false;
+  try {
+    if (!alarm.enabled) {
+      bridge.cancelExactAlarm(alarm.id);
+      return true;
+    }
+    const { triggerDate } = computeAlarmTrigger(alarm.targetDate, alarm.targetTime, alarm.leadMinutes);
+    if (triggerDate.getTime() <= Date.now()) {
+      return false;
+    }
+    return bridge.scheduleExactAlarm(
+      alarm.id,
+      alarm.title,
+      triggerDate.getTime(),
+      alarm.targetTime,
+      alarm.leadMinutes,
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function cancelAndroidSystemAlarm(alarmId: string): void {
+  try {
+    window.OrbNativeBridge?.cancelExactAlarm(alarmId);
+  } catch {
+    // ignore
+  }
+}
+
+export function syncAllAlarmsToAndroidSystem(alarms: VoiceAlarm[]): void {
+  if (!isRunningInsideAndroidApk()) return;
+  for (const alarm of alarms) {
+    syncAlarmToAndroidSystem(alarm);
+  }
+}
+
+export function hasAndroidOverlayPermission(): boolean {
+  try {
+    return Boolean(window.OrbNativeBridge?.hasOverlayPermission());
+  } catch {
+    return false;
+  }
+}
+
+export function requestAndroidOverlayPermission(): void {
+  try {
+    window.OrbNativeBridge?.requestOverlayPermission();
+  } catch {
+    // ignore
+  }
+}
+
+export function toggleAndroidFloatingOrb(enable: boolean): boolean {
+  const bridge = typeof window !== 'undefined' ? window.OrbNativeBridge : undefined;
+  if (!bridge) return false;
+  try {
+    if (enable) {
+      return bridge.startFloatingOrbService();
+    }
+    bridge.stopFloatingOrbService();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function startAndroidNativeSpeech(): boolean {
+  try {
+    return Boolean(window.OrbNativeBridge?.startNativeSpeech());
+  } catch {
+    return false;
+  }
+}
+
+export function stopAndroidNativeSpeech(): void {
+  try {
+    window.OrbNativeBridge?.stopNativeSpeech();
+  } catch {
+    // ignore
+  }
+}

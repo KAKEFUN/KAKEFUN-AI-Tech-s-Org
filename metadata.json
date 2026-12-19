@@ -1,0 +1,6 @@
+{
+  "name": "灵动纪 OrbNote",
+  "description": "悬浮灵动球语音智能规划应用：语音自动生成可调提前量闹钟、自动排期日程表、可贴桌面或归档条目的智能便签，具备现代 CSS 动效与多风格配色。",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
