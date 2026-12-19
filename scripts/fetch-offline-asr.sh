@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LIBS_DIR="$ROOT_DIR/android/app/libs"
 AAR_PATH="$LIBS_DIR/sherpa-onnx.aar"
-MODEL_DIR="$ROOT_DIR/android/app/src/main/assets/asr-zh"
+MODEL_DIR="$ROOT_DIR/android/app/src/bundled/assets/asr-zh"
 
 MODEL_ARCHIVE_NAME="sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20"
 MODEL_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/${MODEL_ARCHIVE_NAME}.tar.bz2"

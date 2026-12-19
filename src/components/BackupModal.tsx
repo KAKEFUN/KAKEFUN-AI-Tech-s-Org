@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   Bell,
+  CheckCircle2,
   CloudDownload,
   CloudUpload,
   Cpu,
@@ -11,10 +12,12 @@ import {
   Loader2,
   LogOut,
   Smartphone,
+  Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { useOfflineAsrModel } from '../hooks/useOfflineAsrModel';
 import {
   hasAndroidOverlayPermission,
   isRunningInsideAndroidApk,
@@ -82,6 +85,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
   );
 
   const isNativeApk = isRunningInsideAndroidApk();
+  const offlineAsr = useOfflineAsrModel();
 
   if (!open) return null;
 
@@ -216,28 +220,126 @@ export const BackupModal: React.FC<BackupModalProps> = ({
           </div>
 
           {isNativeApk && (
-            <div
-              className="pt-2.5 flex items-center justify-between gap-3"
-              style={{ borderTop: '1px solid var(--border-subtle)' }}
-            >
-              <div className="space-y-0.5">
-                <div className="text-xs font-medium flex items-center gap-1.5" style={{ color: 'var(--text-primary)' }}>
-                  <Layers className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-                  安卓系统桌面全局悬浮灵动球
-                </div>
-                <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                  允许在其他应用上方悬浮灵动球，点击直接呼出语音规划
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={handleToggleNativeFloatingOrb}
-                className="min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer whitespace-nowrap shrink-0"
-                style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
+            <>
+              <div
+                className="pt-2.5 space-y-2.5"
+                style={{ borderTop: '1px solid var(--border-subtle)' }}
               >
-                {floatingOrbActive ? '关闭悬浮球' : '开启悬浮球'}
-              </button>
-            </div>
+                <div className="flex items-center justify-between gap-3">
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="text-xs font-medium flex items-center gap-1.5" style={{ color: 'var(--text-primary)' }}>
+                      {offlineAsr.status.ready ? (
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+                      ) : (
+                        <Download className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+                      )}
+                      <span>中文离线语音包</span>
+                    </div>
+                    <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      {offlineAsr.status.source === 'bundled'
+                        ? '完整版已内置中英流式离线模型，断网永久可用'
+                        : offlineAsr.status.source === 'downloaded'
+                          ? `已下载至本机存储（约 ${Math.max(1, offlineAsr.status.sizeMb).toFixed(1)} MB），永久离线可用`
+                          : '轻量版首次一键下载（约 66MB），下载一次后永久断网可用'}
+                    </div>
+                  </div>
+
+                  {offlineAsr.status.source === 'none' && !offlineAsr.status.downloading && (
+                    <button
+                      type="button"
+                      disabled={!isOnline}
+                      onClick={() => offlineAsr.startDownload()}
+                      className="min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
+                      style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      下载中文离线语音包
+                    </button>
+                  )}
+
+                  {offlineAsr.status.source === 'downloaded' && (
+                    <button
+                      type="button"
+                      onClick={() => offlineAsr.removeDownloadedModel()}
+                      className="min-h-[36px] px-2.5 py-1.5 rounded-xl text-xs font-medium flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+                      style={{
+                        backgroundColor: 'var(--bg-surface)',
+                        border: '1px solid var(--border-subtle)',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      删除
+                    </button>
+                  )}
+                </div>
+
+                {offlineAsr.status.downloading && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="truncate" style={{ color: 'var(--text-secondary)' }}>
+                        {offlineAsr.stage || '正在下载中文离线语音包...'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={offlineAsr.cancelDownload}
+                        className="underline cursor-pointer shrink-0"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        取消
+                      </button>
+                    </div>
+                    <div
+                      className="w-full h-2 rounded-full overflow-hidden"
+                      style={{ backgroundColor: 'var(--bg-surface)' }}
+                    >
+                      <div
+                        className="h-full rounded-full transition-all duration-200"
+                        style={{
+                          width: `${offlineAsr.percent}%`,
+                          backgroundColor: 'var(--accent)',
+                        }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] font-mono-tabular" style={{ color: 'var(--text-muted)' }}>
+                      <span>
+                        {offlineAsr.downloadedMb.toFixed(1)} MB / {offlineAsr.totalMb.toFixed(1)} MB
+                      </span>
+                      <span>{offlineAsr.percent}%</span>
+                    </div>
+                  </div>
+                )}
+
+                {offlineAsr.error && (
+                  <div className="text-[11px]" style={{ color: '#DC2626' }}>
+                    {offlineAsr.error}
+                  </div>
+                )}
+              </div>
+
+              <div
+                className="pt-2.5 flex items-center justify-between gap-3"
+                style={{ borderTop: '1px solid var(--border-subtle)' }}
+              >
+                <div className="space-y-0.5">
+                  <div className="text-xs font-medium flex items-center gap-1.5" style={{ color: 'var(--text-primary)' }}>
+                    <Layers className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                    安卓系统桌面全局悬浮灵动球
+                  </div>
+                  <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    允许在其他应用上方悬浮灵动球，点击直接呼出语音规划
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleToggleNativeFloatingOrb}
+                  className="min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer whitespace-nowrap shrink-0"
+                  style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
+                >
+                  {floatingOrbActive ? '关闭悬浮球' : '开启悬浮球'}
+                </button>
+              </div>
+            </>
           )}
         </section>
 

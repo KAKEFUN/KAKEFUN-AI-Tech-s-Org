@@ -19,6 +19,19 @@ android {
         }
     }
 
+    flavorDimensions += "asr"
+    productFlavors {
+        create("bundled") {
+            dimension = "asr"
+            versionNameSuffix = "-full"
+        }
+        create("lite") {
+            dimension = "asr"
+            applicationIdSuffix = ".lite"
+            versionNameSuffix = "-lite"
+        }
+    }
+
     androidResources {
         noCompress += listOf("onnx", "txt")
     }

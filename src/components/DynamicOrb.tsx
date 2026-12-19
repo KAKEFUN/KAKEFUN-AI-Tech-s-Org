@@ -1,15 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Cpu, Loader2, Mic, Send, Square, X } from 'lucide-react';
+import { Cpu, Download, Loader2, Mic, Send, Square, X } from 'lucide-react';
 import { AppTab, formatLocalDate, formatLocalTime, ParsedVoiceResponse } from '../types';
 import { playOrbCue, triggerHaptic } from '../lib/audio';
 import { parseVoiceOnDevice } from '../lib/localVoiceParser';
 import {
   cancelAndroidNativeSpeech,
-  hasBuiltInOfflineAsr,
   isRunningInsideAndroidApk,
   startAndroidNativeSpeech,
   stopAndroidNativeSpeech,
 } from '../lib/androidBridge';
+import { useOfflineAsrModel } from '../hooks/useOfflineAsrModel';
 
 interface DynamicOrbProps {
   defaultLeadMinutes: number;
@@ -90,7 +90,8 @@ export const DynamicOrb: React.FC<DynamicOrbProps> = ({
   onNavigateTab,
 }) => {
   const isNativeApk = isRunningInsideAndroidApk();
-  const hasOfflineAsr = hasBuiltInOfflineAsr();
+  const offlineAsr = useOfflineAsrModel();
+  const hasOfflineAsr = offlineAsr.status.ready;
   const preferLocalEngine = onDeviceOnly || isNativeApk || !isOnline;
 
   const getSafeBounds = useCallback(() => {
@@ -751,7 +752,11 @@ export const DynamicOrb: React.FC<DynamicOrbProps> = ({
                 {hasOfflineAsr ? (
                   <>
                     <Cpu className="w-3 h-3 shrink-0" />
-                    <span>内置中文离线语音包 · 断网可用</span>
+                    <span>
+                      {offlineAsr.status.source === 'downloaded'
+                        ? '已下载中文离线语音包 · 断网可用'
+                        : '内置中文离线语音包 · 断网可用'}
+                    </span>
                   </>
                 ) : preferLocalEngine ? (
                   <>
@@ -849,6 +854,79 @@ export const DynamicOrb: React.FC<DynamicOrbProps> = ({
               </div>
             )}
           </div>
+
+          {isNativeApk && !hasOfflineAsr && (
+            <div
+              className="rounded-2xl p-3.5 mb-3 space-y-2.5"
+              style={{
+                backgroundColor: 'var(--accent-soft)',
+                border: '1px solid var(--border-subtle)',
+              }}
+            >
+              {offlineAsr.status.downloading ? (
+                <>
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-medium truncate" style={{ color: 'var(--text-primary)' }}>
+                      {offlineAsr.stage || '正在下载中文离线语音包...'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={offlineAsr.cancelDownload}
+                      className="text-[11px] underline cursor-pointer shrink-0"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      取消
+                    </button>
+                  </div>
+                  <div
+                    className="w-full h-2 rounded-full overflow-hidden"
+                    style={{ backgroundColor: 'var(--bg-surface)' }}
+                  >
+                    <div
+                      className="h-full rounded-full transition-all duration-200"
+                      style={{
+                        width: `${offlineAsr.percent}%`,
+                        backgroundColor: 'var(--accent)',
+                      }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] font-mono-tabular" style={{ color: 'var(--text-secondary)' }}>
+                    <span>
+                      {offlineAsr.downloadedMb.toFixed(1)} MB / {offlineAsr.totalMb.toFixed(1)} MB
+                    </span>
+                    <span>{offlineAsr.percent}%</span>
+                  </div>
+                </>
+              ) : (
+                <div className="flex items-center justify-between gap-2.5">
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+                      下载中文离线语音包（约 66MB）
+                    </div>
+                    <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                      下载一次后永久断网可用，不依赖手机自带语音服务
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!isOnline}
+                    onClick={() => offlineAsr.startDownload()}
+                    className="min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
+                    style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    {isOnline ? '一键下载' : '需联网'}
+                  </button>
+                </div>
+              )}
+
+              {offlineAsr.error && (
+                <div className="text-[11px] leading-relaxed" style={{ color: '#DC2626' }}>
+                  {offlineAsr.error}
+                </div>
+              )}
+            </div>
+          )}
 
           {errorMsg && (
             <div

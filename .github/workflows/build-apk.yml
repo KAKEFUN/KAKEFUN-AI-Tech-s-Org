@@ -45,13 +45,22 @@ jobs:
         with:
           gradle-version: '8.10.2'
 
-      - name: Assemble Debug APK
+      - name: Assemble Full & Lite Debug APKs
         working-directory: android
-        run: gradle assembleDebug --no-daemon --stacktrace
+        run: |
+          gradle assembleBundledDebug assembleLiteDebug --no-daemon --stacktrace
+          ls -lh app/build/outputs/apk/bundled/debug/app-bundled-debug.apk app/build/outputs/apk/lite/debug/app-lite-debug.apk
 
-      - name: Upload OrbNote Android APK
+      - name: Upload OrbNote Android APK (Full - Built-in Offline Chinese ASR)
         uses: actions/upload-artifact@v4
         with:
-          name: OrbNote-Android-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: OrbNote-Android-APK-Full
+          path: android/app/build/outputs/apk/bundled/debug/app-bundled-debug.apk
+          if-no-files-found: error
+
+      - name: Upload OrbNote Android APK (Lite - ~15MB + 1-Tap Offline Pack)
+        uses: actions/upload-artifact@v4
+        with:
+          name: OrbNote-Android-APK-Lite
+          path: android/app/build/outputs/apk/lite/debug/app-lite-debug.apk
           if-no-files-found: error

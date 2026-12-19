@@ -15,11 +15,22 @@ export interface OrbNativeBridgeAPI {
   startFloatingOrbService: () => boolean;
   stopFloatingOrbService: () => void;
   hasOfflineAsrModel?: () => boolean;
+  getOfflineAsrStatus?: () => string;
+  downloadOfflineAsrModel?: () => boolean;
+  cancelOfflineAsrDownload?: () => void;
+  deleteOfflineAsrModel?: () => boolean;
   startNativeSpeech: () => boolean;
   stopNativeSpeech: () => void;
   cancelNativeSpeech?: () => void;
   vibratePattern: (durationMs: number) => void;
   getAppVersion: () => string;
+}
+
+export interface OfflineAsrStatus {
+  source: 'bundled' | 'downloaded' | 'none';
+  ready: boolean;
+  downloading: boolean;
+  sizeMb: number;
 }
 
 declare global {
@@ -31,6 +42,9 @@ declare global {
     __onNativeSpeechError?: (reason: string) => void;
     __onNativeSpeechCancelled?: () => void;
     __onNativeOrbTrigger?: () => void;
+    __onOfflineModelProgress?: (percent: number, downloadedMb: number, totalMb: number, stage: string) => void;
+    __onOfflineModelComplete?: () => void;
+    __onOfflineModelError?: (reason: string) => void;
   }
 }
 
@@ -118,6 +132,56 @@ export function toggleAndroidFloatingOrb(enable: boolean): boolean {
 export function hasBuiltInOfflineAsr(): boolean {
   try {
     return Boolean(window.OrbNativeBridge?.hasOfflineAsrModel?.());
+  } catch {
+    return false;
+  }
+}
+
+export function getOfflineAsrStatus(): OfflineAsrStatus {
+  try {
+    const raw = window.OrbNativeBridge?.getOfflineAsrStatus?.();
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<OfflineAsrStatus>;
+      const source =
+        parsed.source === 'bundled' || parsed.source === 'downloaded' ? parsed.source : 'none';
+      return {
+        source,
+        ready: Boolean(parsed.ready),
+        downloading: Boolean(parsed.downloading),
+        sizeMb: typeof parsed.sizeMb === 'number' ? parsed.sizeMb : 0,
+      };
+    }
+  } catch {
+    // ignore
+  }
+  const ready = hasBuiltInOfflineAsr();
+  return {
+    source: ready ? 'bundled' : 'none',
+    ready,
+    downloading: false,
+    sizeMb: 0,
+  };
+}
+
+export function startOfflineAsrModelDownload(): boolean {
+  try {
+    return Boolean(window.OrbNativeBridge?.downloadOfflineAsrModel?.());
+  } catch {
+    return false;
+  }
+}
+
+export function cancelOfflineAsrModelDownload(): void {
+  try {
+    window.OrbNativeBridge?.cancelOfflineAsrDownload?.();
+  } catch {
+    // ignore
+  }
+}
+
+export function deleteOfflineAsrModel(): boolean {
+  try {
+    return Boolean(window.OrbNativeBridge?.deleteOfflineAsrModel?.());
   } catch {
     return false;
   }

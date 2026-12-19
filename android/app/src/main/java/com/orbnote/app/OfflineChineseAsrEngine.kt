@@ -10,6 +10,7 @@ import com.k2fsa.sherpa.onnx.OnlineModelConfig
 import com.k2fsa.sherpa.onnx.OnlineRecognizer
 import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig
+import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.sqrt
@@ -17,7 +18,10 @@ import kotlin.math.sqrt
 /**
  * 100% on-device offline Chinese + English streaming speech recognition engine
  * powered by Sherpa-ONNX (Streaming Zipformer int8) + Android AudioRecord.
- * Zero network calls, zero Google/vendor SpeechRecognizer dependencies.
+ *
+ * Supports BOTH APK editions seamlessly:
+ * 1. Bundled Full APK: loads directly from APK assets/asr-zh/ via AssetManager.
+ * 2. Lite APK: loads from permanently downloaded files in context.filesDir/asr-zh/.
  */
 class OfflineChineseAsrEngine(private val context: Context) {
 
@@ -28,6 +32,9 @@ class OfflineChineseAsrEngine(private val context: Context) {
     private var recognizer: OnlineRecognizer? = null
 
     @Volatile
+    private var loadedFromSource: String = SOURCE_NONE
+
+    @Volatile
     private var initError: String? = null
 
     private val isRecording = AtomicBoolean(false)
@@ -36,41 +43,123 @@ class OfflineChineseAsrEngine(private val context: Context) {
     @Volatile
     private var recordThread: Thread? = null
 
+    fun getDownloadedModelDir(): File = File(context.filesDir, MODEL_DIR)
+
     fun hasBundledModel(): Boolean {
         return try {
             val files = context.assets.list(MODEL_DIR)?.toSet().orEmpty()
-            files.contains(ENCODER_FILE) &&
-                files.contains(DECODER_FILE) &&
-                files.contains(JOINER_FILE) &&
-                files.contains(TOKENS_FILE)
+            REQUIRED_FILES.all { files.contains(it) }
         } catch (_: Exception) {
             false
         }
     }
 
+    fun hasDownloadedModel(): Boolean {
+        val dir = getDownloadedModelDir()
+        if (!dir.exists() || !dir.isDirectory) return false
+        return REQUIRED_FILES.all { name ->
+            val f = File(dir, name)
+            f.exists() && f.isFile && f.length() > 1024L
+        }
+    }
+
+    fun hasReadyModel(): Boolean = hasBundledModel() || hasDownloadedModel()
+
+    fun getModelSource(): String {
+        return when {
+            hasBundledModel() -> SOURCE_BUNDLED
+            hasDownloadedModel() -> SOURCE_DOWNLOADED
+            else -> SOURCE_NONE
+        }
+    }
+
+    fun getDownloadedModelSizeBytes(): Long {
+        val dir = getDownloadedModelDir()
+        if (!dir.exists()) return 0L
+        return REQUIRED_FILES.sumOf { name ->
+            val f = File(dir, name)
+            if (f.exists()) f.length() else 0L
+        }
+    }
+
     fun warmUpAsync() {
-        if (!hasBundledModel()) return
+        if (!hasReadyModel()) return
         initExecutor.execute {
             ensureRecognizerInitialized()
         }
     }
 
-    private fun ensureRecognizerInitialized(): OnlineRecognizer? {
-        recognizer?.let { return it }
+    fun reloadAfterModelChange() {
+        stopRecordingThreadOnly(cancel = true)
         synchronized(initLock) {
-            recognizer?.let { return it }
-            if (!hasBundledModel()) {
-                initError = "离线语音模型文件未内置"
+            try {
+                recognizer?.release()
+            } catch (_: Exception) {
+                // ignore
+            }
+            recognizer = null
+            loadedFromSource = SOURCE_NONE
+            initError = null
+        }
+        warmUpAsync()
+    }
+
+    fun deleteDownloadedModel(): Boolean {
+        stopRecordingThreadOnly(cancel = true)
+        synchronized(initLock) {
+            if (loadedFromSource == SOURCE_DOWNLOADED) {
+                try {
+                    recognizer?.release()
+                } catch (_: Exception) {
+                    // ignore
+                }
+                recognizer = null
+                loadedFromSource = SOURCE_NONE
+                initError = null
+            }
+        }
+        val dir = getDownloadedModelDir()
+        return if (dir.exists()) {
+            dir.deleteRecursively()
+        } else {
+            true
+        }
+    }
+
+    private fun ensureRecognizerInitialized(): OnlineRecognizer? {
+        val currentSource = getModelSource()
+        if (recognizer != null && loadedFromSource == currentSource && currentSource != SOURCE_NONE) {
+            return recognizer
+        }
+        synchronized(initLock) {
+            val targetSource = getModelSource()
+            if (recognizer != null && loadedFromSource == targetSource && targetSource != SOURCE_NONE) {
+                return recognizer
+            }
+            try {
+                recognizer?.release()
+            } catch (_: Exception) {
+                // ignore
+            }
+            recognizer = null
+            loadedFromSource = SOURCE_NONE
+
+            if (targetSource == SOURCE_NONE) {
+                initError = "尚未安装中文离线语音包，请点击“下载中文离线语音包”一键安装"
                 return null
             }
+
             return try {
+                val useAssets = targetSource == SOURCE_BUNDLED
+                val prefix = if (useAssets) MODEL_DIR else getDownloadedModelDir().absolutePath
+
                 val modelConfig = OnlineModelConfig(
                     transducer = OnlineTransducerModelConfig(
-                        encoder = "$MODEL_DIR/$ENCODER_FILE",
-                        decoder = "$MODEL_DIR/$DECODER_FILE",
-                        joiner = "$MODEL_DIR/$JOINER_FILE",
+                        encoder = "$prefix/$ENCODER_FILE",
+                        decoder = "$prefix/$DECODER_FILE",
+                        joiner = "$prefix/$JOINER_FILE",
                     ),
-                    tokens = "$MODEL_DIR/$TOKENS_FILE",
+                    tokens = "$prefix/$TOKENS_FILE",
                     numThreads = 2,
                     provider = "cpu",
                 )
@@ -84,10 +173,11 @@ class OfflineChineseAsrEngine(private val context: Context) {
                     decodingMethod = "greedy_search",
                 )
                 val instance = OnlineRecognizer(
-                    assetManager = context.assets,
+                    assetManager = if (useAssets) context.assets else null,
                     config = config,
                 )
                 recognizer = instance
+                loadedFromSource = targetSource
                 initError = null
                 instance
             } catch (e: Throwable) {
@@ -200,7 +290,6 @@ class OfflineChineseAsrEngine(private val context: Context) {
                         engine.reset(stream)
                         val committedNow = committedBuilder.toString().trim()
                         if (committedNow.length >= 2) {
-                            // Natural sentence end detected by Zipformer endpoint detector
                             isRecording.set(false)
                             break
                         }
@@ -217,7 +306,6 @@ class OfflineChineseAsrEngine(private val context: Context) {
                     }
                 }
 
-                // Flush trailing tail padding so final Chinese syllables are never truncated
                 if (!isCancelled.get()) {
                     stream.acceptWaveform(FloatArray(TAIL_PADDING_SAMPLES), sampleRate = SAMPLE_RATE)
                     while (engine.isReady(stream)) {
@@ -279,6 +367,7 @@ class OfflineChineseAsrEngine(private val context: Context) {
                 // ignore
             }
             recognizer = null
+            loadedFromSource = SOURCE_NONE
         }
     }
 
@@ -340,15 +429,26 @@ class OfflineChineseAsrEngine(private val context: Context) {
     }
 
     companion object {
-        private const val MODEL_DIR = "asr-zh"
-        private const val ENCODER_FILE = "encoder.int8.onnx"
-        private const val DECODER_FILE = "decoder.onnx"
-        private const val JOINER_FILE = "joiner.int8.onnx"
-        private const val TOKENS_FILE = "tokens.txt"
+        const val MODEL_DIR = "asr-zh"
+        const val ENCODER_FILE = "encoder.int8.onnx"
+        const val DECODER_FILE = "decoder.onnx"
+        const val JOINER_FILE = "joiner.int8.onnx"
+        const val TOKENS_FILE = "tokens.txt"
+
+        const val SOURCE_BUNDLED = "bundled"
+        const val SOURCE_DOWNLOADED = "downloaded"
+        const val SOURCE_NONE = "none"
+
+        val REQUIRED_FILES = listOf(
+            ENCODER_FILE,
+            DECODER_FILE,
+            JOINER_FILE,
+            TOKENS_FILE,
+        )
 
         private const val SAMPLE_RATE = 16000
-        private const val CHUNK_SAMPLES = 1600 // 100ms chunks
-        private const val TAIL_PADDING_SAMPLES = 4800 // 300ms silence flush
+        private const val CHUNK_SAMPLES = 1600
+        private const val TAIL_PADDING_SAMPLES = 4800
         private const val MAX_INITIAL_SILENCE_MS = 10_000L
         private const val MAX_TRAILING_SILENCE_MS = 2_400L
     }

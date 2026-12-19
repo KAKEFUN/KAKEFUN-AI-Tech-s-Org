@@ -39,6 +39,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
     private lateinit var offlineAsrEngine: OfflineChineseAsrEngine
+    private lateinit var offlineModelDownloader: OfflineModelDownloader
     private var speechRecognizer: SpeechRecognizer? = null
     private var pendingSpeechAfterPermission = false
 
@@ -82,6 +83,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         offlineAsrEngine = OfflineChineseAsrEngine(applicationContext)
+        offlineModelDownloader = OfflineModelDownloader(applicationContext)
         offlineAsrEngine.warmUpAsync()
 
         requestRuntimePermissionsIfNeeded()
@@ -160,6 +162,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        offlineModelDownloader.cancel()
         offlineAsrEngine.release()
         speechRecognizer?.destroy()
         speechRecognizer = null
@@ -255,8 +258,8 @@ class MainActivity : AppCompatActivity() {
             return true
         }
 
-        // Stage 0 (Primary): Built-in 100% Offline Chinese Sherpa-ONNX Engine (zero Google/ROM dependency)
-        if (!retryWithDefaultLocale && offlineAsrEngine.hasBundledModel()) {
+        // Stage 0 (Primary): Built-in or permanently downloaded 100% Offline Chinese Sherpa-ONNX Engine
+        if (!retryWithDefaultLocale && offlineAsrEngine.hasReadyModel()) {
             offlineAsrEngine.startListening(
                 onPartial = { partial ->
                     val quoted = JSONObject.quote(partial)
@@ -478,7 +481,52 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun hasOfflineAsrModel(): Boolean {
-            return offlineAsrEngine.hasBundledModel()
+            return offlineAsrEngine.hasReadyModel()
+        }
+
+        @JavascriptInterface
+        fun getOfflineAsrStatus(): String {
+            val json = JSONObject().apply {
+                put("source", offlineAsrEngine.getModelSource())
+                put("ready", offlineAsrEngine.hasReadyModel())
+                put("downloading", offlineModelDownloader.isCurrentlyDownloading())
+                put("sizeMb", offlineAsrEngine.getDownloadedModelSizeBytes() / (1024.0 * 1024.0))
+            }
+            return json.toString()
+        }
+
+        @JavascriptInterface
+        fun downloadOfflineAsrModel(): Boolean {
+            if (offlineAsrEngine.hasReadyModel()) {
+                dispatchJs("window.__onOfflineModelComplete && window.__onOfflineModelComplete();")
+                return true
+            }
+            return offlineModelDownloader.startDownload(
+                onProgress = { percent, downloadedMb, totalMb, stage ->
+                    val quotedStage = JSONObject.quote(stage)
+                    dispatchJs(
+                        "window.__onOfflineModelProgress && window.__onOfflineModelProgress($percent, $downloadedMb, $totalMb, $quotedStage);"
+                    )
+                },
+                onComplete = {
+                    offlineAsrEngine.reloadAfterModelChange()
+                    dispatchJs("window.__onOfflineModelComplete && window.__onOfflineModelComplete();")
+                },
+                onError = { errMsg ->
+                    val quoted = JSONObject.quote(errMsg)
+                    dispatchJs("window.__onOfflineModelError && window.__onOfflineModelError($quoted);")
+                },
+            )
+        }
+
+        @JavascriptInterface
+        fun cancelOfflineAsrDownload() {
+            offlineModelDownloader.cancel()
+        }
+
+        @JavascriptInterface
+        fun deleteOfflineAsrModel(): Boolean {
+            return offlineAsrEngine.deleteDownloadedModel()
         }
 
         @JavascriptInterface
