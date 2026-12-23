@@ -12,6 +12,8 @@ import {
 import {
   AppTab,
   computeAlarmTrigger,
+  formatLocalDate,
+  formatLocalTime,
   NoteColorTone,
   NoteMode,
   ParsedVoiceResponse,
@@ -44,6 +46,11 @@ import {
   syncAlarmToAndroidSystem,
   syncAllAlarmsToAndroidSystem,
 } from './lib/androidBridge';
+import {
+  cancelIOSSystemAlarm,
+  syncAlarmToIOSSystem,
+  syncAllAlarmsToIOSSystem,
+} from './lib/iosBridge';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import { DynamicOrb } from './components/DynamicOrb';
@@ -137,6 +144,7 @@ export default function App() {
         setLastLocalSavedAt(idbSnap.lastLocalSavedAt);
         setLastCloudBackupAt(idbSnap.lastCloudBackupAt);
         syncAllAlarmsToAndroidSystem(idbSnap.alarms);
+        syncAllAlarmsToIOSSystem(idbSnap.alarms);
       }
       if (active) setHydrated(true);
     })();
@@ -419,6 +427,7 @@ export default function App() {
       themeId,
       defaultLeadMinutes,
       autoBackupEnabled,
+      onDeviceOnly,
       lastLocalSavedAt,
       lastCloudBackupAt,
     });
@@ -463,6 +472,7 @@ export default function App() {
         ),
       );
       syncAlarmToAndroidSystem(item);
+      syncAlarmToIOSSystem(item);
     },
     [user?.uid],
   );
@@ -477,6 +487,7 @@ export default function App() {
           if (a.id !== id) return a;
           const updated = { ...a, ...patch, updatedAtMs: Date.now() };
           syncAlarmToAndroidSystem(updated);
+          syncAlarmToIOSSystem(updated);
           return updated;
         }),
       );
@@ -486,6 +497,7 @@ export default function App() {
 
   const handleDeleteAlarm = useCallback(async (id: string) => {
     cancelAndroidSystemAlarm(id);
+    cancelIOSSystemAlarm(id);
     setAlarms((prev) => prev.filter((a) => a.id !== id));
   }, []);
 
@@ -634,8 +646,13 @@ export default function App() {
 
   const handleSnoozeAlarm = (alarm: VoiceAlarm) => {
     setRingingAlarm(null);
-    const nextLead = Math.max(0, alarm.leadMinutes - 5);
-    void handleUpdateAlarm(alarm.id, { leadMinutes: nextLead });
+    const snoozeTarget = new Date(Date.now() + 5 * 60_000);
+    void handleUpdateAlarm(alarm.id, {
+      targetDate: formatLocalDate(snoozeTarget),
+      targetTime: formatLocalTime(snoozeTarget),
+      leadMinutes: 0,
+      enabled: true,
+    });
   };
 
   const handleDismissAlarm = (alarm: VoiceAlarm) => {
@@ -650,7 +667,7 @@ export default function App() {
     >
       {/* Top Bar: Strict 3-Zone Contract [Wordmark] — [4 Nav Links] — [1 Local Storage / Backup Control] */}
       <header
-        className="sticky top-0 z-40 backdrop-blur-md"
+        className="sticky top-0 z-40 backdrop-blur-md pt-safe-header"
         style={{
           backgroundColor: 'var(--bg-glass)',
           borderBottom: '1px solid var(--border-subtle)',

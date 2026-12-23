@@ -1,4 +1,5 @@
-// Synthesized Web Audio chimes + Android haptic vibration & AudioContext unlock
+// Synthesized Web Audio chimes + Android/iOS haptic feedback & AudioContext unlock
+import { triggerIOSHaptic } from './iosBridge';
 
 let sharedCtx: AudioContext | null = null;
 
@@ -7,7 +8,7 @@ function getAudioContext(): AudioContext | null {
   const AudioCtx =
     window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!AudioCtx) return null;
-  if (!sharedCtx) {
+  if (!sharedCtx || sharedCtx.state === 'closed') {
     sharedCtx = new AudioCtx();
   }
   if (sharedCtx.state === 'suspended') {
@@ -35,6 +36,10 @@ export function unlockAudioEngine(): void {
 
 export function triggerHaptic(pattern: number | number[]): void {
   try {
+    const duration = Array.isArray(pattern) ? pattern[0] ?? 0 : pattern;
+    if (duration > 0 && triggerIOSHaptic(duration >= 200 ? 'heavy' : duration >= 16 ? 'medium' : 'light')) {
+      return;
+    }
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
       navigator.vibrate(pattern);
     }

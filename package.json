@@ -8,6 +8,7 @@
     "start": "node server.ts",
     "build": "vite build",
     "build:apk-assets": "vite build && node scripts/sync-apk-assets.mjs",
+    "build:ios-assets": "vite build && node scripts/sync-ios-assets.mjs",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit"

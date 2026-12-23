@@ -1,0 +1,38 @@
+name: OrbNote
+options:
+  bundleIdPrefix: com.kakefun
+  deploymentTarget:
+    iOS: "15.0"
+  xcodeVersion: "16.0"
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    PRODUCT_BUNDLE_IDENTIFIER: com.kakefun.orbnote
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    ENABLE_BITCODE: NO
+    CODE_SIGNING_ALLOWED: NO
+    CODE_SIGNING_REQUIRED: NO
+
+targets:
+  OrbNote:
+    type: application
+    platform: iOS
+    deploymentTarget: "15.0"
+    sources:
+      - path: OrbNote
+        excludes:
+          - www
+    resources:
+      - path: OrbNote/www
+        buildPhase: resources
+        type: folder
+    info:
+      path: OrbNote/Info.plist
+    settings:
+      base:
+        INFOPLIST_FILE: OrbNote/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        SWIFT_OBJC_BRIDGING_HEADER: ""

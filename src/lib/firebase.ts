@@ -61,6 +61,15 @@ export function handleFirestoreError(
 }
 
 async function testConnection() {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+  if (
+    typeof window !== 'undefined' &&
+    (window.location.hostname === 'appassets.androidplatform.net' ||
+      window.location.protocol === 'orbnote:' ||
+      window.location.protocol === 'capacitor:')
+  ) {
+    return;
+  }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
