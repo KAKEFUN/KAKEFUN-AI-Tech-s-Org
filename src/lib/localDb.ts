@@ -61,6 +61,42 @@ export async function requestPersistentStorage(): Promise<boolean> {
   return false;
 }
 
+function isValidAlarm(item: unknown): item is VoiceAlarm {
+  if (!item || typeof item !== 'object') return false;
+  const a = item as Partial<VoiceAlarm>;
+  return (
+    typeof a.id === 'string' &&
+    typeof a.title === 'string' &&
+    typeof a.targetDate === 'string' &&
+    typeof a.targetTime === 'string' &&
+    typeof a.leadMinutes === 'number' &&
+    Number.isFinite(a.leadMinutes)
+  );
+}
+
+function isValidSchedule(item: unknown): item is ScheduleEvent {
+  if (!item || typeof item !== 'object') return false;
+  const s = item as Partial<ScheduleEvent>;
+  return (
+    typeof s.id === 'string' &&
+    typeof s.title === 'string' &&
+    typeof s.date === 'string' &&
+    typeof s.startTime === 'string' &&
+    typeof s.endTime === 'string'
+  );
+}
+
+function isValidNote(item: unknown): item is SmartNote {
+  if (!item || typeof item !== 'object') return false;
+  const n = item as Partial<SmartNote>;
+  return (
+    typeof n.id === 'string' &&
+    typeof n.title === 'string' &&
+    typeof n.content === 'string' &&
+    Array.isArray(n.checklist)
+  );
+}
+
 export function readMirrorSnapshotSync(): LocalDataSnapshot | null {
   try {
     const raw = localStorage.getItem(LS_MIRROR_KEY);
@@ -71,15 +107,15 @@ export function readMirrorSnapshotSync(): LocalDataSnapshot | null {
     }
     return {
       version: 2,
-      alarms: parsed.alarms,
-      schedules: parsed.schedules,
-      notes: parsed.notes,
+      alarms: parsed.alarms.filter(isValidAlarm),
+      schedules: parsed.schedules.filter(isValidSchedule),
+      notes: parsed.notes.filter(isValidNote),
       themeId: (parsed.themeId as ThemeId) || 'frost',
-      defaultLeadMinutes: typeof parsed.defaultLeadMinutes === 'number' ? parsed.defaultLeadMinutes : 15,
+      defaultLeadMinutes: typeof parsed.defaultLeadMinutes === 'number' && Number.isFinite(parsed.defaultLeadMinutes) ? parsed.defaultLeadMinutes : 15,
       autoBackupEnabled: Boolean(parsed.autoBackupEnabled),
       onDeviceOnly: typeof parsed.onDeviceOnly === 'boolean' ? parsed.onDeviceOnly : true,
-      lastLocalSavedAt: typeof parsed.lastLocalSavedAt === 'number' ? parsed.lastLocalSavedAt : Date.now(),
-      lastCloudBackupAt: typeof parsed.lastCloudBackupAt === 'number' ? parsed.lastCloudBackupAt : null,
+      lastLocalSavedAt: typeof parsed.lastLocalSavedAt === 'number' && Number.isFinite(parsed.lastLocalSavedAt) ? parsed.lastLocalSavedAt : Date.now(),
+      lastCloudBackupAt: typeof parsed.lastCloudBackupAt === 'number' && Number.isFinite(parsed.lastCloudBackupAt) ? parsed.lastCloudBackupAt : null,
     };
   } catch {
     return null;
@@ -169,16 +205,26 @@ export function parseImportedJsonBackup(rawText: string): LocalDataSnapshot | nu
     if (!parsed || !Array.isArray(parsed.alarms) || !Array.isArray(parsed.schedules) || !Array.isArray(parsed.notes)) {
       return null;
     }
+    const alarms = parsed.alarms.filter(isValidAlarm).slice(0, 80);
+    const schedules = parsed.schedules.filter(isValidSchedule).slice(0, 80);
+    const notes = parsed.notes.filter(isValidNote).slice(0, 80);
     return {
       version: 2,
-      alarms: parsed.alarms.slice(0, 80),
-      schedules: parsed.schedules.slice(0, 80),
-      notes: parsed.notes.slice(0, 80),
+      alarms,
+      schedules,
+      notes,
       themeId: (parsed.themeId as ThemeId) || 'frost',
-      defaultLeadMinutes: typeof parsed.defaultLeadMinutes === 'number' ? parsed.defaultLeadMinutes : 15,
+      defaultLeadMinutes:
+        typeof parsed.defaultLeadMinutes === 'number' && Number.isFinite(parsed.defaultLeadMinutes)
+          ? Math.min(180, Math.max(0, Math.round(parsed.defaultLeadMinutes)))
+          : 15,
       autoBackupEnabled: Boolean(parsed.autoBackupEnabled),
+      onDeviceOnly: typeof parsed.onDeviceOnly === 'boolean' ? parsed.onDeviceOnly : true,
       lastLocalSavedAt: Date.now(),
-      lastCloudBackupAt: typeof parsed.lastCloudBackupAt === 'number' ? parsed.lastCloudBackupAt : null,
+      lastCloudBackupAt:
+        typeof parsed.lastCloudBackupAt === 'number' && Number.isFinite(parsed.lastCloudBackupAt)
+          ? parsed.lastCloudBackupAt
+          : null,
     };
   } catch {
     return null;
